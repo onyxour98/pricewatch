@@ -8,7 +8,7 @@ from pricewatch.__main__ import check_all
 from pricewatch.extract import ExtractError, Offer, extract, json_price, parse_price
 from pricewatch.fetch import Fetcher, FetchError, check_url
 from pricewatch.notify import Telegram
-from pricewatch.rules import alerts
+from pricewatch.rules import Plan, alerts, margin_alerts
 from pricewatch.store import Store
 
 D = Decimal
@@ -227,3 +227,37 @@ def test_telegram_error_does_not_leak_the_token():
     with pytest.raises(RuntimeError) as caught:
         Telegram("SECRET", "1", client).send("hi")
     assert "SECRET" not in str(caught.value)
+
+
+PLAN = Plan(cost=D(60), fee_percent=D(20), min_margin=D(15))
+
+
+def test_margin_after_fees():
+    assert PLAN.margin(D(100)) == D(20)
+    assert PLAN.margin(D(60)) == D(-20)
+
+
+@pytest.mark.parametrize(
+    ("previous", "current", "expected"),
+    [
+        (None, 100, []),
+        (None, 90, ["margin is only 13.3%"]),
+        (100, 90, ["margin fell to 13.3% (limit 15%)"]),
+        (90, 89, []),
+        (90, 100, ["margin recovered to 20.0% (limit 15%)"]),
+        (100, 110, []),
+    ],
+)
+def test_margin_alerts(previous, current, expected):
+    before = offer(previous) if previous else None
+    assert margin_alerts(before, offer(current), PLAN) == expected
+
+
+def test_margin_alert_in_the_full_cycle(site, store):
+    store.add(URL, None, D(50), PLAN)
+    outbox = Outbox()
+    for price in ("100", "88", "87"):
+        site.pages["/p/1"] = page(price)
+        check_all(store, fetcher(site), outbox)
+    assert len(outbox.sent) == 1
+    assert "margin fell to" in outbox.sent[0]

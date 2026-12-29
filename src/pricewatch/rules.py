@@ -1,8 +1,38 @@
 """Alert rules. Pure functions of the previous and the current offer."""
 
+from dataclasses import dataclass
 from decimal import Decimal
 
 from .extract import Offer
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What a reseller needs to know: is selling at this price still worth it?"""
+
+    cost: Decimal  # buying and shipping one unit, in the currency of the page
+    fee_percent: Decimal  # commission of the marketplace
+    min_margin: Decimal  # percent of the selling price
+
+    def margin(self, price: Decimal) -> Decimal:
+        return (price * (1 - self.fee_percent / 100) - self.cost) / price * 100
+
+
+def margin_alerts(previous: Offer | None, current: Offer, plan: Plan) -> list[str]:
+    """Fires when the margin crosses the limit, in either direction."""
+    now = plan.margin(current.price)
+    if previous and previous.currency == current.currency:
+        before = plan.margin(previous.price)
+    else:
+        before = None
+    good = now >= plan.min_margin
+    if before is None:
+        # A product that starts below the limit is news, one that starts above is not.
+        return [] if good else [f"margin is only {now:.1f}%"]
+    if good == (before >= plan.min_margin):
+        return []
+    word = "recovered to" if good else "fell to"
+    return [f"margin {word} {now:.1f}% (limit {plan.min_margin}%)"]
 
 
 def alerts(

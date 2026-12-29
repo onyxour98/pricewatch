@@ -4,6 +4,19 @@ Tracks product prices and sends an alert when something worth knowing changes. I
 structured data that shops publish for search engines, so there are no CSS selectors to
 repair after every redesign.
 
+## Why this exists
+
+I sell on Trendyol and Amazon. The question there is rarely "is it cheaper today?" but "if
+this is the market price now, do I still earn anything after commission?" So pricewatch can
+watch a product from the seller's side too:
+
+```bash
+pricewatch add "https://shop.example/product/1" --cost 60 --fee 20 --min-margin 15
+```
+
+At a price of 100 the margin is 20%. When the market falls to 90 it is 13.3%, and you get one
+message. You get another when it recovers. Fees differ by category, so use your own numbers.
+
 ```mermaid
 flowchart LR
     C[cron] --> F[Fetch: robots.txt, pause, public hosts only]
@@ -32,6 +45,7 @@ alerts in Telegram; otherwise they are printed.
 | Target reached | The price moves to or below `--target`, or returns to stock there |
 | Price fell | It drops by at least `--drop` percent since the last check |
 | Back in stock | It was sold out and can be bought again |
+| Margin crossed the limit | Only with `--cost`: after the fee, it moved below or back above `--min-margin` |
 | Currency changed | Prices are no longer comparable |
 | Watch is failing | Three failed checks in a row, reported once |
 
@@ -54,6 +68,7 @@ downloads stop at 3 MB.
 
 ## Limits
 
+- `--cost` must be in the currency of the page; there is no exchange rate conversion.
 - Pages without structured price data, or that build it with JavaScript, are not supported.
 - It does not try to get around bot protection. Check a shop's terms before tracking it.
 - The address check and the connection resolve the name separately, so a hostile DNS server

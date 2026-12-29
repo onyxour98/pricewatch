@@ -8,7 +8,7 @@ from decimal import Decimal, InvalidOperation
 from .extract import ExtractError, extract
 from .fetch import Fetcher, FetchError, check_url
 from .notify import Notifier, from_environment
-from .rules import alerts
+from .rules import Plan, alerts, margin_alerts
 from .store import Store
 
 FAILURES_BEFORE_ALERT = 3
@@ -32,6 +32,8 @@ def check_all(
         history = store.history(watch.id)
         previous = history[-1][1] if history else None
         messages = alerts(previous, offer, watch.target, watch.drop_percent)
+        if watch.plan:
+            messages += margin_alerts(previous, offer, watch.plan)
         if _notify(notifier, offer.title or watch.url, messages, watch.url):
             store.record(watch.id, offer, clock())
         else:
@@ -61,6 +63,13 @@ def positive(text: str) -> Decimal:
     return value
 
 
+def percent(text: str) -> Decimal:
+    value = Decimal(0) if text.strip() == "0" else positive(text)
+    if value >= 100:
+        raise argparse.ArgumentTypeError("must be below 100")
+    return value
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="pricewatch")
     parser.add_argument("--db", default="pricewatch.db")
@@ -69,6 +78,9 @@ def main() -> int:
     adding.add_argument("url")
     adding.add_argument("--target", type=positive, help="alert at or below this price")
     adding.add_argument("--drop", type=positive, default=Decimal(5), help="alert on a fall of N%%")
+    adding.add_argument("--cost", type=positive, help="your cost per unit, in the page currency")
+    adding.add_argument("--fee", type=percent, default=Decimal(0), help="marketplace fee in %%")
+    adding.add_argument("--min-margin", type=percent, default=Decimal(15), help="in %%")
     commands.add_parser("list", help="show all watches")
     commands.add_parser("check", help="check every watch once; run it from cron")
     showing = commands.add_parser("history", help="show the prices of one watch")
@@ -81,12 +93,15 @@ def main() -> int:
             check_url(args.url)
         except FetchError as exc:
             parser.error(str(exc))
-        print(f"watch {store.add(args.url, args.target, args.drop)} saved")
+        plan = Plan(args.cost, args.fee, args.min_margin) if args.cost else None
+        print(f"watch {store.add(args.url, args.target, args.drop, plan)} saved")
     elif args.command == "list":
         for watch in store.watches():
             history = store.history(watch.id)
             offer = history[-1][1] if history else None
             last = f"{offer.price} {offer.currency}" if offer else "no price yet"
+            if offer and watch.plan:
+                last += f"  margin {watch.plan.margin(offer.price):.1f}%"
             error = f"  ({watch.failures} failures: {watch.last_error})" if watch.failures else ""
             print(f"{watch.id}  {last}  {watch.url}{error}")
     elif args.command == "history":

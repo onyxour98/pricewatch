@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from .extract import Offer
+from .rules import Plan
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS watches (
@@ -14,6 +15,9 @@ CREATE TABLE IF NOT EXISTS watches (
     url TEXT NOT NULL UNIQUE,
     target TEXT,
     drop_percent TEXT NOT NULL,
+    cost TEXT,
+    fee_percent TEXT,
+    min_margin TEXT,
     failures INTEGER NOT NULL DEFAULT 0,
     last_error TEXT
 );
@@ -36,8 +40,15 @@ class Watch:
     url: str
     target: Decimal | None
     drop_percent: Decimal
+    plan: Plan | None
     failures: int
     last_error: str | None
+
+
+def _plan(row: sqlite3.Row) -> Plan | None:
+    if row["cost"] is None:
+        return None
+    return Plan(*(Decimal(row[name]) for name in ("cost", "fee_percent", "min_margin")))
 
 
 class Store:
@@ -57,13 +68,21 @@ class Store:
         finally:
             db.close()
 
-    def add(self, url: str, target: Decimal | None, drop_percent: Decimal) -> int:
+    def add(
+        self, url: str, target: Decimal | None, drop_percent: Decimal, plan: Plan | None = None
+    ) -> int:
+        numbers = (None, None, None)
+        if plan:
+            numbers = (str(plan.cost), str(plan.fee_percent), str(plan.min_margin))
         with self._db() as db:
             row = db.execute(
-                "INSERT INTO watches (url, target, drop_percent) VALUES (?, ?, ?) "
+                "INSERT INTO watches (url, target, drop_percent, cost, fee_percent, min_margin) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (url) DO UPDATE SET target = excluded.target, "
-                "drop_percent = excluded.drop_percent RETURNING id",
-                (url, str(target) if target is not None else None, str(drop_percent)),
+                "drop_percent = excluded.drop_percent, cost = excluded.cost, "
+                "fee_percent = excluded.fee_percent, min_margin = excluded.min_margin "
+                "RETURNING id",
+                (url, str(target) if target is not None else None, str(drop_percent), *numbers),
             ).fetchone()
             return row["id"]
 
@@ -73,7 +92,7 @@ class Store:
         return [
             Watch(
                 r["id"], r["url"], Decimal(r["target"]) if r["target"] else None,
-                Decimal(r["drop_percent"]), r["failures"], r["last_error"],
+                Decimal(r["drop_percent"]), _plan(r), r["failures"], r["last_error"],
             )
             for r in rows
         ]
